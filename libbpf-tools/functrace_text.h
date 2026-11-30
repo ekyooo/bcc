@@ -25,7 +25,7 @@
  * struct text_span_entry - One span stored while buffering a trace.
  */
 struct text_span_entry {
-	char     name[FUNC_NAME_LEN];
+	const char *name;    /* not copied; see text_handle_span() */
 	uint64_t start_ns;   /* bpf_ktime_get_ns() at entry (CLOCK_MONOTONIC) */
 	uint64_t end_ns;
 	int      depth;      /* shadow stack depth (0 = root) */
@@ -64,6 +64,9 @@ void text_output_flush_all(FILE *fp);
 
 /**
  * text_handle_span - Main entry point called from handle_event().
+ *
+ * @func_name is stored by reference and must stay valid until the trace
+ * is flushed.
  */
 void text_handle_span(const struct functrace_event *e,
 		      const char *func_name,
