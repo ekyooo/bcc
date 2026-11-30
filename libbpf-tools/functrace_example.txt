@@ -73,6 +73,23 @@ becomes a child span of the outer trace. The usleep calls made by
 process_request are therefore children, while the usleep call in
 demo_app's main loop starts its own trace.
 
+Spans are named by function only by default. --show-binary prefixes each
+name with its binary file name (or with the -b path when given as
+--show-binary=path), which tells apart functions with the same name in
+different binaries:
+
+# ./functrace -p 413351 --show-binary -b ./demo_app -R process_request \
+    -f validate -b /lib/x86_64-linux-gnu/libc.so.6 -f usleep
+
+Tracing... Hit Ctrl-C to stop.
+[trace 03dd | pid=413351 tid=413351 | start=+0.100s | total=9.50ms]
+demo_app:process_request                     9.50ms
+  └─ libc.so.6:usleep                         1.01ms
+  └─ libc.so.6:usleep                         1.44ms
+  └─ demo_app:validate                        1.33ms
+    └─ libc.so.6:usleep                       1.29ms
+^C
+
 
 The -p option filters on a single PID (filtered in-kernel), useful when
 multiple instances of the traced binary are running:
@@ -189,6 +206,8 @@ called inside another root's trace becomes a child span of that trace.
   -F, --format=FMT           Output format: otel (OTLP JSONL)
   -o, --output=FILE          Output file (default: stdout)
   -p, --pid=PID              Trace only this PID (0 = all)
+      --show-binary[=FORMAT] Prefix span names with their binary: name
+                             (default) or path
   -v, --verbose              Verbose debug output
 
   -?, --help                 Give this help list
@@ -207,5 +226,8 @@ Examples:
               -b /usr/lib/libfoo.so -f foo_init        # app + shared lib
     functrace -b ./app -R main \
               -b /usr/lib/libfoo.so -R foo_run         # root per binary
+    functrace -b ./app -R init \
+              -b /usr/lib/libfoo.so -f init \
+              --show-binary                            # binary:func names
 
 Report bugs to https://github.com/iovisor/bcc/tree/master/libbpf-tools.

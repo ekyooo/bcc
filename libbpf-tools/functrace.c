@@ -26,18 +26,29 @@
 #define MAX_BINARIES    16
 #define OUTPUT_FILE_MAX 256
 #define BINARY_PATH_MAX 256
+#define DISPLAY_NAME_LEN SPAN_NAME_LEN /* span name, optionally binary-qualified */
+
+#define OPT_SHOW_BINARY 1 /* --show-binary */
+
+enum show_binary {
+	SHOW_BINARY_NONE,
+	SHOW_BINARY_NAME,
+	SHOW_BINARY_PATH,
+};
 
 static struct env {
 	bool              verbose;
 	int               duration;
 	pid_t             pid;
 	char              functions[MAX_FUNCTIONS][FUNC_NAME_LEN];
+	char              display[MAX_FUNCTIONS][DISPLAY_NAME_LEN]; /* span names */
 	int               func_binary[MAX_FUNCTIONS]; /* index into binaries[]; -1 until first -b */
 	int               func_count;
 	char              output_file[OUTPUT_FILE_MAX];
 	char              binaries[MAX_BINARIES][BINARY_PATH_MAX];
 	int               binary_count;
 	bool              otel;       /* true = -F otel (OTLP JSONL), false = text */
+	enum show_binary  show_binary;
 	char              roots[MAX_FUNCTIONS][FUNC_NAME_LEN];
 	int               root_binary[MAX_FUNCTIONS]; /* like func_binary[] */
 	int               root_count;
@@ -84,6 +95,9 @@ static const char program_doc[] =
 "              -b /usr/lib/libfoo.so -f foo_init        # app + shared lib\n"
 "    functrace -b ./app -R main \\\n"
 "              -b /usr/lib/libfoo.so -R foo_run         # root per binary\n"
+"    functrace -b ./app -R init \\\n"
+"              -b /usr/lib/libfoo.so -f init \\\n"
+"              --show-binary                            # binary:func names\n"
 ;
 
 static const struct argp_option opts[] = {
@@ -98,6 +112,8 @@ static const struct argp_option opts[] = {
 	{ "pid",       'p', "PID",     0, "Trace only this PID (0 = all)",  0 },
 	{ "output",    'o', "FILE",    0, "Output file (default: stdout)",  0 },
 	{ "format",    'F', "FMT",     0, "Output format: otel (OTLP JSONL)", 0 },
+	{ "show-binary", OPT_SHOW_BINARY, "FORMAT", OPTION_ARG_OPTIONAL,
+	  "Prefix span names with their binary: name (default) or path", 0 },
 	{ "duration",  'd', "SECONDS", 0, "Trace duration (0 = until Ctrl-C)", 0 },
 	{ "max-depth", 'D', "N",       0, "Max call depth (default: 64)",   0 },
 	{ "ringbuf-size", 'B', "BYTES", 0, "Ring buffer size (default: 1048576)", 0 },
@@ -246,6 +262,17 @@ static error_t parse_arg(int key, char *arg, struct argp_state *state)
 			argp_usage(state);
 		}
 		break;
+	case OPT_SHOW_BINARY:
+		if (!arg || strcmp(arg, "name") == 0)
+			env.show_binary = SHOW_BINARY_NAME;
+		else if (strcmp(arg, "path") == 0)
+			env.show_binary = SHOW_BINARY_PATH;
+		else {
+			warn("Unknown --show-binary format '%s' (use 'name' or 'path')\n",
+			     arg);
+			argp_usage(state);
+		}
+		break;
 	case 'v':
 		env.verbose = true;
 		break;
@@ -338,6 +365,43 @@ static void check_depth_overflows(struct functrace_bpf *skel)
 	}
 }
 
+/*
+ * Build each span name once. With --show-binary the binary is prepended;
+ * a full path that does not fit falls back to the file name.
+ */
+static void build_display_names(void)
+{
+	bool warned[MAX_BINARIES] = {};
+
+	for (int i = 0; i < env.func_count; i++) {
+		const char *path = env.binaries[env.func_binary[i]];
+		const char *base = strrchr(path, '/');
+		const char *prefix;
+		int len;
+
+		if (env.show_binary == SHOW_BINARY_NONE) {
+			snprintf(env.display[i], DISPLAY_NAME_LEN, "%s",
+				 env.functions[i]);
+			continue;
+		}
+		base = base ? base + 1 : path;
+		prefix = env.show_binary == SHOW_BINARY_PATH ? path : base;
+		len = snprintf(env.display[i], DISPLAY_NAME_LEN, "%s:%s", prefix,
+			       env.functions[i]);
+		if (len >= DISPLAY_NAME_LEN && prefix != base) {
+			if (!warned[env.func_binary[i]]) {
+				warn("Warning: path too long for span name, "
+				     "using file name: %s\n", path);
+				warned[env.func_binary[i]] = true;
+			}
+			len = snprintf(env.display[i], DISPLAY_NAME_LEN, "%s:%s",
+				       base, env.functions[i]);
+		}
+		if (len >= DISPLAY_NAME_LEN)
+			warn("Warning: span name truncated: %s\n", env.display[i]);
+	}
+}
+
 /* Ring-buffer callback. */
 static int handle_event(void *ctx, void *data, size_t data_sz)
 {
@@ -352,7 +416,7 @@ static int handle_event(void *ctx, void *data, size_t data_sz)
 
 	/* Resolve function name from BPF cookie index */
 	if (e->func_idx < (uint32_t)env.func_count)
-		func_name = env.functions[e->func_idx];
+		func_name = env.display[e->func_idx];
 
 	if (env.otel) {
 		struct span s = {0};
@@ -475,6 +539,8 @@ int main(int argc, char **argv)
 			return argp_err_exit_status;
 		}
 	}
+
+	build_display_names();
 
 	/* Snapshot clock reference before any events arrive */
 	sync_time(&tsync);

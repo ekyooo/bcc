@@ -52,6 +52,14 @@ Write output to FILE instead of standard output.
 .B \-F otel, \-\-format=otel
 Emit OTLP Span JSONL instead of the text call tree.
 .TP
+.B \-\-show\-binary[=FORMAT]
+Prefix each span name with the binary that contains the function, as
+BINARY:FUNC, in both text and OTLP output. FORMAT is name (the default) for
+the file name or path for the path given with \-b. The value must be
+attached with '='. Use path when binaries in different directories share a
+file name. A path too long for a span name falls back to the file name.
+Without this option spans are named by function only.
+.TP
 .B \-d SECONDS, \-\-duration=SECONDS
 Stop after SECONDS. Zero means run until interrupted.
 .TP
@@ -93,6 +101,13 @@ functrace -p PID -b ./demo_app -R process_request \\
     -b /lib/x86_64-linux-gnu/libc.so.6 -R usleep
 .EE
 .TP
+Name spans by binary so init in the executable and in the library differ:
+.PP
+.EX
+functrace -p PID --show-binary -b ./app -R init \\
+    -b /usr/lib/libfoo.so -f init
+.EE
+.TP
 Emit raw OTLP Span JSONL for five seconds:
 .PP
 .EX
@@ -104,8 +119,9 @@ Text mode buffers child spans until the root span returns so that each
 transaction is printed as one top-down block. Incomplete buffers are flushed
 when the tool exits.
 .PP
-Spans are named by function only. If functions with the same name are traced
-in more than one \-b binary, their spans cannot be told apart in the output.
+Spans are named by function only by default. If functions with the same name
+are traced in more than one \-b binary, use \-\-show\-binary to tell their
+spans apart.
 .SH OVERHEAD
 Tracing every selected function can produce a high event rate. Increase the
 ring-buffer size for bursty workloads and check the diagnostic counters for

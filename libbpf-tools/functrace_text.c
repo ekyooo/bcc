@@ -121,8 +121,7 @@ static bool trace_buf_add_span(struct text_trace_buf *buf,
 		return false;
 
 	s = &buf->spans[buf->span_count++];
-	strncpy(s->name, name, FUNC_NAME_LEN - 1);
-	s->name[FUNC_NAME_LEN - 1] = '\0';
+	s->name     = name;
 	s->start_ns = start_ns;
 	s->end_ns   = end_ns;
 	s->depth    = depth;
